@@ -70,6 +70,18 @@ pub fn read_intervals(path: &Path) -> Result<Vec<Interval>, String> {
     Ok(intervals)
 }
 
+fn needs_newline(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    Ok(last[0] != b'\n')
+}
+
 pub fn append_interval(path: &Path, interval: &Interval) -> Result<(), String> {
     use std::fs::OpenOptions;
 
@@ -79,13 +91,17 @@ pub fn append_interval(path: &Path, interval: &Interval) -> Result<(), String> {
     }
 
     let _lock = lock_file(path)?;
-    let line = format!("{}\n", interval.serialize());
     let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(path)
         .map_err(|e| format!("failed to open {}: {e}", path.display()))?;
 
+    let needs_break =
+        needs_newline(&mut file).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let separator = if needs_break { "\n" } else { "" };
+    let line = format!("{separator}{interval}\n");
     file.write_all(line.as_bytes())
         .map_err(|e| format!("failed to write to {}: {e}", path.display()))?;
     file.sync_data()

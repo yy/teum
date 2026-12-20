@@ -128,6 +128,31 @@ fn stale_timer_can_be_stopped_at_the_time_it_should_have_ended() {
 }
 
 #[test]
+fn start_keeps_a_new_timer_separate_after_a_manual_edit() {
+    let today = chrono::Local::now().date_naive();
+    let first = format!("{today} 08:00 - 08:30 | @desk | First");
+    for ending in ["", "\n", "\r\n"] {
+        let sandbox = Sandbox::new("");
+        std::fs::create_dir_all(&sandbox.data_dir).unwrap();
+        let path = teum::datafile::week_filepath(&sandbox.data_dir, today);
+        std::fs::write(&path, format!("{first}{ending}")).unwrap();
+
+        assert_success(&sandbox.run(&["start", "--at", "09:00", "@work", "Second"]));
+        let status = sandbox.run(&["status", "--json"]);
+        assert_success(&status);
+        let state: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+        assert_eq!(state["tracking"], true);
+        assert_eq!(state["project"], "work");
+
+        let separator = if ending.is_empty() { "\n" } else { ending };
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            format!("{first}{separator}{today} 09:00 -       | @work | Second\n")
+        );
+    }
+}
+
+#[test]
 fn repeated_start_keeps_the_running_timer() {
     let sandbox =
         Sandbox::new("[presets]\nwrite = { project = \"focus\", tags = [\"writing\"] }\n");
