@@ -289,7 +289,7 @@ pub fn find_last_closed(data_dir: &Path, date: NaiveDate) -> Result<Option<Inter
         for iv in read_intervals(&path)? {
             if !iv.is_open() && iv.date <= date {
                 let replace = last.as_ref().is_none_or(|current: &Interval| {
-                    iv.date.and_time(iv.start) > current.date.and_time(current.start)
+                    iv.date.and_time(iv.start) >= current.date.and_time(current.start)
                 });
                 if replace {
                     last = Some(iv);

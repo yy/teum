@@ -85,6 +85,21 @@ fn malformed_config_aborts_before_writing_default_data() {
 }
 
 #[test]
+fn same_minute_switch_uses_later_row_for_status_and_resume() {
+    let sandbox = Sandbox::new("");
+    assert_success(&sandbox.run(&["start", "--at", "09:00", "@focus", "sketch"]));
+    assert_success(&sandbox.run(&["start", "--at", "09:00", "@meet", "planning"]));
+    assert_success(&sandbox.run(&["stop", "--at", "09:30"]));
+
+    let status = sandbox.run(&["status"]);
+    assert_success(&status);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("09:00 - 09:30 | @meet"));
+    let resume = sandbox.run(&["resume", "--at", "10:00"]);
+    assert_success(&resume);
+    assert!(String::from_utf8_lossy(&resume.stdout).contains("planning"));
+}
+
+#[test]
 fn same_day_backwards_stop_is_rejected_without_closing_timer() {
     let sandbox = Sandbox::new("");
     assert_success(&sandbox.run(&["start", "--at", "15:00", "@focus", "retroactive"]));
