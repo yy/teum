@@ -213,41 +213,31 @@ pub fn remove_open(path: &Path) -> Result<Option<Interval>, String> {
     Ok(removed)
 }
 
-/// Trim the end time of the last closed interval (for inject).
-pub fn trim_last_end(path: &Path, new_end: chrono::NaiveTime) -> Result<Option<Interval>, String> {
+pub(crate) fn trim_interval(
+    path: &Path,
+    target: &Interval,
+    end: chrono::NaiveTime,
+) -> Result<(), String> {
     let _lock = lock_file(path)?;
-    let content = std::fs::read_to_string(path)
+    let mut content = std::fs::read_to_string(path)
         .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-
-    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
-    let mut trimmed = None;
-
-    for line in lines.iter_mut().rev() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        if let Ok(mut iv) = Interval::parse(t)
-            && !iv.is_open()
-        {
-            if new_end < iv.start {
-                return Err(
-                    "inject would make previous entry negative; use 'teum add' instead".into(),
-                );
+    let mut offset = 0;
+    let mut found = None;
+    for line in content.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if Interval::parse(text).as_ref() == Ok(target) {
+            if found.is_some() {
+                return Err("duplicate entries; use 'teum edit'".into());
             }
-            iv.end = Some(new_end);
-            *line = iv.serialize();
-            trimmed = Some(iv);
-            break;
+            found = Some(offset..offset + text.len());
         }
+        offset += line.len();
     }
-
-    if trimmed.is_some() {
-        let new_content = lines.join("\n") + "\n";
-        crate::fsutil::atomic_write(path, new_content.as_bytes())?;
-    }
-
-    Ok(trimmed)
+    let range = found.ok_or("entry changed before inject; retry")?;
+    let mut trimmed = target.clone();
+    trimmed.end = Some(end);
+    content.replace_range(range, &trimmed.serialize());
+    crate::fsutil::atomic_write(path, content.as_bytes())
 }
 
 /// Read intervals from all weekly files within a date range.

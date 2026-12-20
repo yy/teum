@@ -1,4 +1,5 @@
-use chrono::{Duration, Local, Timelike};
+use chrono::{Duration, Local, NaiveDateTime, Timelike};
+use std::path::Path;
 
 use crate::config::Config;
 use crate::datafile;
@@ -46,21 +47,11 @@ pub fn run(
         parse_start_args(args)?
     };
 
-    // Trim the previous entry:
-    // - If there's a running timer, close it at start_time
-    // - Otherwise, if the last closed entry overlaps, trim its end
-    if let Some((open, path)) = datafile::find_open(&data_dir, date)? {
-        super::validate_close_time(&open, date, start_time)?;
-        datafile::close_open(&path, start_time, None)?;
-        eprintln!("(trimmed running timer to {})", start_time.format("%H:%M"));
-    } else if let Some(last) = datafile::find_last_closed(&data_dir, date)?
-        && let Some(end) = last.end
-        && end > start_time
-    {
-        let path = datafile::week_filepath(&data_dir, last.date);
-        datafile::trim_last_end(&path, start_time)?;
-        eprintln!("(trimmed previous entry to {})", start_time.format("%H:%M"));
-    }
+    trim_previous(
+        &data_dir,
+        date.and_time(start_time),
+        date.and_time(now_time),
+    )?;
 
     let interval = Interval {
         date,
@@ -113,6 +104,36 @@ pub fn run(
     Ok(())
 }
 
+fn trim_previous(data_dir: &Path, from: NaiveDateTime, to: NaiveDateTime) -> Result<(), String> {
+    let mut target = None;
+    for path in datafile::week_filepaths(data_dir)? {
+        for iv in datafile::read_intervals(&path)? {
+            let start = iv.date.and_time(iv.start);
+            if let Some(duration) = iv.duration() {
+                let end = start + duration;
+                if end <= from || start >= to || end == start {
+                    continue;
+                }
+                if end > to {
+                    return Err(
+                        "inject would remove time after the injection; use 'teum edit'".into(),
+                    );
+                }
+            }
+            super::validate_close_time(&iv, from.date(), from.time())?;
+            if target.is_some() {
+                return Err("inject overlaps multiple entries; use 'teum edit'".into());
+            }
+            target = Some((path.clone(), iv));
+        }
+    }
+    if let Some((path, iv)) = target {
+        datafile::trim_interval(&path, &iv, from.time())?;
+        eprintln!("(trimmed previous entry to {})", from.format("%H:%M"));
+    }
+    Ok(())
+}
+
 fn parse_duration(s: &str) -> Result<Duration, String> {
     let s = s.trim().to_lowercase();
     let (hours, minutes) = if let Some((hours, rest)) = s.split_once('h') {
@@ -154,6 +175,46 @@ fn parse_duration(s: &str) -> Result<Duration, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn trim(dir: &Path) -> Result<(), String> {
+        let from = "2026-12-14T00:15:00".parse::<NaiveDateTime>().unwrap();
+        trim_previous(dir, from, from + Duration::minutes(15))
+    }
+
+    #[test]
+    fn ignores_yesterdays_clock_time_and_trims_the_exact_overnight_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("2026-w50.txt");
+        let day = "2026-12-13 10:00 - 18:00 | @focus | earlier";
+        std::fs::write(&path, day).unwrap();
+        trim(dir.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), day);
+
+        let night = "2026-12-13 23:45 - 00:20 | @focus | overnight";
+        std::fs::write(&path, format!("{night}\n# backfill\n{day}")).unwrap();
+        trim(dir.path()).unwrap();
+        let edited = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            edited,
+            format!("2026-12-13 23:45 - 00:15 | @focus | overnight\n# backfill\n{day}")
+        );
+    }
+
+    #[test]
+    fn refuses_ambiguous_or_destructive_trims_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("2026-w51.txt");
+        for text in [
+            "2026-12-14 00:01 - 00:20 | @one |\n2026-12-14 00:03 - 00:21 | @two |",
+            "2026-12-14 00:01 - 00:20 | @one |\n2026-12-14 00:03 - | @two |",
+            "2026-12-14 00:16 - 00:21 | @one |",
+            "2026-12-14 00:01 - 00:40 | @one |",
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert!(trim(dir.path()).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+    }
 
     #[test]
     fn parse_minutes() {

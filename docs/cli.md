@@ -260,7 +260,7 @@ Checks:
 |-------|-----------------|
 | Forgotten timer | A same-day entry of 12h or more, or an overnight one of 6h or more. Short cross-midnight sessions are legal and stay quiet. |
 | Overlap | An entry starting before the previous one ended. Back-to-back entries sharing an instant are fine. |
-| Out of order | An entry recorded after a later one, which breaks `fill` and `inject`. |
+| Out of order | An entry recorded after a later one. |
 | Wrong week file | An entry whose date belongs to a different ISO week. Reports still count it, but `log` and `edit` will not show it. |
 | Zero duration | An entry that starts and ends in the same minute. |
 | Stale open timer | An unclosed entry dated before today. It contributes nothing to any report. |
